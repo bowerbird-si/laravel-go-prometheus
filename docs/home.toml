@@ -1,0 +1,65 @@
+tagline = "Prometheus 0.0.4 metrics registry and HTTP duration middleware for Laravel for Go."
+lead = "Record counters, gauges, and histograms in memory with a stdlib-only core package, render Prometheus 0.0.4 text exposition, and track Laravel for Go route requests and durations with bounded label cardinality."
+install = "go get github.com/bowerbird-si/laravel-go-prometheus"
+
+[[feature]]
+title = "Counters, gauges, and histograms"
+text = "Register and record saturating `uint64` counters, `float64` gauges (including `NaN`, `+Inf`, and `-Inf`), and cumulative histograms with automatic `+Inf`, `_sum`, and `_count` series."
+
+[[feature]]
+title = "Strict Prometheus 0.0.4 validation"
+text = "Validates metric names, label names, reserved `__` prefixes, `le` on histograms, duplicate labels, empty-label merging, strictly increasing finite bucket bounds, and metric type or histogram suffix collisions."
+
+[[feature]]
+title = "Laravel for Go HTTP duration middleware"
+text = "Attach `laravelprometheus.New(registry)` to route groups or global middleware to track request counts and latency histograms with bounded `method`, `route`, and `status` labels, custom prefixes, buckets, and path exclusions."
+
+[[feature]]
+title = "Stdlib-only core and net/http handler"
+text = "Import the root `prometheus` package without Laravel to use `Registry`, `RenderText()`, and `Handler()` in workers, CLIs, or standard `net/http` servers."
+
+[[example]]
+title = "Record and render metrics"
+text = "Register a counter, gauge, and histogram, record samples, and render Prometheus 0.0.4 text exposition."
+lang = "go"
+code = """
+registry := prometheus.NewRegistry()
+_ = registry.RegisterCounter("jobs_total", "Jobs processed.")
+_ = registry.IncCounter("jobs_total", []prometheus.Label{{Name: "outcome", Value: "ok"}}, 1)
+_ = registry.RegisterGauge("queue_depth", "Queued jobs.")
+_ = registry.SetGauge("queue_depth", nil, 3.0)
+_ = registry.RegisterHistogram("job_duration_seconds", "Job duration in seconds.", []float64{0.1, 0.5, 1.0})
+_ = registry.ObserveHistogram("job_duration_seconds", nil, 0.25)
+
+fmt.Print(registry.RenderText())
+"""
+
+[[example]]
+title = "Track Laravel routes and serve /metrics"
+text = "Prepend `laravelprometheus.New` to a middleware stack and expose the registry on `GET /metrics`."
+lang = "go"
+code = """
+registry := prometheus.NewRegistry()
+metrics, err := laravelprometheus.New(registry)
+if err != nil {
+	return err
+}
+
+opts := laravel.Options{
+	Middleware: func(m *laravel.Middleware, _ *config.Config) {
+		m.API.Prepend(metrics)
+	},
+	Routes: laravel.Routes{
+		API: func(route *routing.Router, _ *config.Config) {
+			route.Get("/items/{item}", func(*web.Request) *web.Response {
+				return web.Text("Item")
+			})
+		},
+		Bare: func(route *routing.Router, _ *config.Config) {
+			route.Get("/metrics", func(*web.Request) *web.Response {
+				return laravelprometheus.MetricsResponse(registry)
+			})
+		},
+	},
+}
+"""

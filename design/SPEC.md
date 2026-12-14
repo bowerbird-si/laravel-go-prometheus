@@ -1,27 +1,28 @@
-# laravel-go-prometheus: specification
+# Prometheus 0.0.4 metrics registry and HTTP middleware
 
-The authority on what laravel-go-prometheus does. Change it in the same pull request as the behaviour.
+This package provides an in-memory Prometheus 0.0.4 text-exposition registry and Laravel for Go v0.3 HTTP duration middleware.
 
-## Purpose
+## Package layout
 
-Prometheus 0.0.4 metrics registry and HTTP duration middleware for Laravel for Go.
+- Root package `prometheus` (`github.com/bowerbird-si/laravel-go-prometheus`): framework-free standard-library-only registry (`Registry`, `Label`, `MetricType`, `DefaultHTTPDurationBuckets`, `TextContentType`, `Handler`, sentinel errors).
+- Subpackage `laravelprometheus` (`github.com/bowerbird-si/laravel-go-prometheus/laravelprometheus`): Laravel for Go v0.3 HTTP duration middleware (`RecordHTTPMetrics`, `Builder`, `New`, `NewBuilder`, `MetricsResponse`).
 
-Who it is for, and what it does not do.
+## Registry contract
 
-## Public API
+- `NewRegistry()` creates an empty, goroutine-safe registry with no pre-registered application metrics. A zero-value `Registry` is also safe to use.
+- Supports counters (`uint64`, saturating at `math.MaxUint64`), gauges (`float64`, including `NaN`, `+Inf`, and `-Inf`), and histograms (cumulative buckets with automatic `+Inf`, `_sum`, and `_count`).
+- Validates metric names (`[a-zA-Z_:][a-zA-Z0-9_:]*`), label names (`[a-zA-Z_][a-zA-Z0-9_]*`, rejecting `__*` and `le` on histograms), duplicate labels, strictly increasing finite histogram buckets, and metric type or derived-name (`_bucket`, `_sum`, `_count`) conflicts.
+- Empty label values merge with omitted labels in series keys and rendered output while preserving full validation of label names, duplicates, and reserved labels.
+- `RenderText()` formats deterministic, valid UTF-8 Prometheus 0.0.4 text exposition with properly escaped `# HELP` lines (`\\`, `\n`), `# TYPE` lines, and label values (`\\`, `\n`, `\"`).
+- `Handler()` serves a `200 OK` HTTP scrape response with `Content-Type: text/plain; version=0.0.4; charset=utf-8` and `Cache-Control: no-store`.
 
-Each part of the API, with an example.
+## Laravel integration
 
-## Configuration
+- `laravelprometheus.MetricsResponse(registry)` returns a `200 OK` `*web.Response` with `Content-Type: text/plain; version=0.0.4; charset=utf-8` and `Cache-Control: no-store`.
+- `RecordHTTPMetrics` implements `web.Middleware`, atomically registering `<prefix>_requests_total` (counter) and `<prefix>_request_duration_seconds` (histogram, defaulting to `DefaultHTTPDurationBuckets()`) with `method`, `route`, and `status` labels, and recording both updates under one registry lock.
+- `Builder` configures the prefix (default `"http"`), histogram buckets, and exact-path exclusions.
+- Route labels use Laravel's matched route URI pattern (`r.Route().URI`) after dispatch, falling back to `"unmatched"` when no route matched (404/405); non-standard HTTP extension methods are grouped as `"OTHER"` to keep label cardinality bounded.
 
-Each option, its type and its default.
+## Scope
 
-## Behaviour at the edges
-
-Errors, empty input, limits, concurrency.
-
-## Out of scope
-
-## Borrowed behaviour
-
-If the package follows another project (a template language, a protocol), which version, and how far.
+The package implements in-memory Prometheus 0.0.4 text exposition and HTTP request/duration collection. Process scrapers, push gateways, OpenMetrics exemplars, and authentication on `/metrics` belong in the application or deployment layer.
