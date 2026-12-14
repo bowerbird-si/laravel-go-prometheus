@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -334,5 +335,89 @@ func TestBuilderValidatesConfigurationAndRegistersAtomically(t *testing.T) {
 	}
 	if !strings.Contains(registry.RenderText(), "# HELP api_request_duration_seconds Custom help.\n") {
 		t.Fatalf("custom help was overwritten:\n%s", registry.RenderText())
+	}
+}
+
+func TestAPIFallbackHEADAndConcurrentPairedUpdates(t *testing.T) {
+	registry := prometheus.NewRegistry()
+	mw, err := laravelprometheus.New(registry)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	app, err := laravel.New(laravel.Options{
+		Config: testConfig(),
+		Middleware: func(m *laravel.Middleware, _ *config.Config) {
+			m.API.Prepend(mw)
+		},
+		Routes: laravel.Routes{
+			API: func(route *routing.Router, _ *config.Config) {
+				route.Get("/items/{id}", func(*web.Request) *web.Response {
+					return web.Text("ok")
+				})
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("laravel.New: %v", err)
+	}
+	defer app.Close()
+
+	// Distinct missing API GET paths collapse into the single /api/{fallback...} pattern.
+	if rec := send(app, http.MethodGet, "/api/missing-a"); rec.Code != 404 {
+		t.Fatalf("GET missing-a status = %d", rec.Code)
+	}
+	if rec := send(app, http.MethodGet, "/api/missing-b"); rec.Code != 404 {
+		t.Fatalf("GET missing-b status = %d", rec.Code)
+	}
+	// HEAD matches the same bounded route pattern as GET.
+	if rec := send(app, http.MethodHead, "/api/items/42"); rec.Code != 200 {
+		t.Fatalf("HEAD items/42 status = %d", rec.Code)
+	}
+
+	text := registry.RenderText()
+	if strings.Contains(text, "missing-a") || strings.Contains(text, "missing-b") || strings.Contains(text, "/items/42") {
+		t.Fatalf("raw path leaked into metrics:\n%s", text)
+	}
+	if got, ok := findSample(text, `http_requests_total{method="GET",route="/api/{fallback...}",status="404"}`); !ok || got != "2" {
+		t.Fatalf("fallback counter = (%q, %v), want 2\n%s", got, ok, text)
+	}
+	if got, ok := findSample(text, `http_requests_total{method="HEAD",route="/api/items/{id}",status="200"}`); !ok || got != "1" {
+		t.Fatalf("HEAD counter = (%q, %v), want 1\n%s", got, ok, text)
+	}
+
+	// Concurrent requests and scrapes must keep counter and histogram count equal on every scrape.
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for range 100 {
+				if rec := send(app, http.MethodGet, "/api/items/99"); rec.Code != 200 {
+					t.Errorf("concurrent GET status = %d", rec.Code)
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	for range 25 {
+		snap := registry.RenderText()
+		cVal, cOK := findSample(snap, `http_requests_total{method="GET",route="/api/items/{id}",status="200"}`)
+		hVal, hOK := findSample(snap, `http_request_duration_seconds_count{method="GET",route="/api/items/{id}",status="200"}`)
+		if cOK != hOK || cVal != hVal {
+			t.Fatalf("torn scrape: counter=(%q,%v) hist_count=(%q,%v)", cVal, cOK, hVal, hOK)
+		}
+	}
+	wg.Wait()
+
+	final := registry.RenderText()
+	if got, ok := findSample(final, `http_requests_total{method="GET",route="/api/items/{id}",status="200"}`); !ok || got != "400" {
+		t.Fatalf("final GET counter = (%q, %v), want 400", got, ok)
+	}
+	if got, ok := findSample(final, `http_request_duration_seconds_count{method="GET",route="/api/items/{id}",status="200"}`); !ok || got != "400" {
+		t.Fatalf("final GET hist count = (%q, %v), want 400", got, ok)
 	}
 }

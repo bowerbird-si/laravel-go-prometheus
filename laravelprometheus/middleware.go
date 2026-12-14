@@ -34,8 +34,13 @@ func MetricsResponse(registry *prometheus.Registry) *web.Response {
 // Route labels use Laravel's matched route URI pattern (r.Route().URI) read
 // after dispatch, falling back to "unmatched" when no route matched (such as
 // 404 or 405 responses). The nine standard HTTP methods retain their names;
-// extension methods are collapsed to "OTHER". Both metric families are updated
-// atomically under a single registry lock.
+// extension methods are collapsed to "OTHER". The status label records the
+// [*web.Response] status returned through the middleware pipeline (0 defaults
+// to 200 and nil to 204); streaming or file responses written later by
+// Laravel's Kernel (such as 206 Partial Content from [web.File] range requests
+// or standard [http.Handler] routes) may transmit a different final HTTP status
+// on the wire. Both metric families are updated atomically under a single
+// registry lock.
 type RecordHTTPMetrics struct {
 	registry      *prometheus.Registry
 	counter       string

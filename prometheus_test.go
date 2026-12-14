@@ -34,12 +34,19 @@ func sampleKey(metric string, labels []prometheus.Label) string {
 		return cmp.Compare(a.Name, b.Name)
 	})
 	var b strings.Builder
+	b.WriteString(strconv.Itoa(len(metric)))
+	b.WriteByte(':')
 	b.WriteString(metric)
+	b.WriteByte(';')
 	for _, l := range sorted {
-		b.WriteByte(0)
+		b.WriteString(strconv.Itoa(len(l.Name)))
+		b.WriteByte(':')
 		b.WriteString(l.Name)
-		b.WriteByte(0)
+		b.WriteByte('=')
+		b.WriteString(strconv.Itoa(len(l.Value)))
+		b.WriteByte(':')
 		b.WriteString(l.Value)
+		b.WriteByte(';')
 	}
 	return b.String()
 }
@@ -773,36 +780,96 @@ func TestEmptyLabelValuesMergeWithOmittedLabelsWhilePreservingValidation(t *test
 
 func TestLabelKeyCollisionResistanceAndInvalidUTF8Sanitization(t *testing.T) {
 	reg := prometheus.NewRegistry()
-	// Values containing NUL, '=', ':', ';' must never collide across label boundaries.
-	l1 := []prometheus.Label{{Name: "a", Value: "1\x00b=2"}, {Name: "c", Value: "3"}}
-	l2 := []prometheus.Label{{Name: "a", Value: "1"}, {Name: "b", Value: "2\x00c=3"}}
-	if err := reg.IncCounter("delim_total", l1, 1); err != nil {
-		t.Fatalf("IncCounter l1: %v", err)
+	// Values containing NUL, '=', ':', ';' must never collide across label boundaries,
+	// including one label containing NULs vs two separate labels.
+	l1 := []prometheus.Label{{Name: "a", Value: "1\x00b\x002"}}
+	l2 := []prometheus.Label{{Name: "a", Value: "1"}, {Name: "b", Value: "2"}}
+	l3 := []prometheus.Label{{Name: "a", Value: "1\x00b=2"}, {Name: "c", Value: "3"}}
+	l4 := []prometheus.Label{{Name: "a", Value: "1"}, {Name: "b", Value: "2\x00c=3"}}
+	for _, tc := range []struct {
+		labels []prometheus.Label
+		delta  uint64
+	}{
+		{l1, 1},
+		{l2, 2},
+		{l3, 3},
+		{l4, 4},
+	} {
+		if err := reg.IncCounter("delim_total", tc.labels, tc.delta); err != nil {
+			t.Fatalf("IncCounter: %v", err)
+		}
 	}
-	if err := reg.IncCounter("delim_total", l2, 2); err != nil {
-		t.Fatalf("IncCounter l2: %v", err)
-	}
-	// Invalid UTF-8 bytes in help or label value are replaced with U+FFFD so exposition stays valid UTF-8.
+
+	// Distinct invalid UTF-8 byte sequences and explicit U+FFFD must normalize
+	// BEFORE series keying so they merge into one series without duplicate lines.
 	if err := reg.RegisterCounter("utf8_total", "bad\xffhelp"); err != nil {
 		t.Fatalf("RegisterCounter utf8: %v", err)
 	}
-	if err := reg.IncCounter("utf8_total", []prometheus.Label{{Name: "v", Value: "a\xffb"}}, 1); err != nil {
-		t.Fatalf("IncCounter utf8: %v", err)
+	for _, raw := range []string{"\xff", "\xfe", "\uFFFD"} {
+		if err := reg.IncCounter("utf8_total", []prometheus.Label{{Name: "v", Value: raw}}, 1); err != nil {
+			t.Fatalf("IncCounter utf8(%q): %v", raw, err)
+		}
 	}
 
 	text := reg.RenderText()
 	parsed, err := parseExposition(text)
 	if err != nil {
-		t.Fatalf("parseExposition: %v", err)
+		t.Fatalf("parseExposition: %v\n%s", err, text)
 	}
-	if v, ok := parsed["delim_total"].value("delim_total", l1); !ok || v != "1" {
-		t.Fatalf("l1 = (%q, %v), want 1", v, ok)
-	}
-	if v, ok := parsed["delim_total"].value("delim_total", l2); !ok || v != "2" {
-		t.Fatalf("l2 = (%q, %v), want 2", v, ok)
+	for _, tc := range []struct {
+		labels []prometheus.Label
+		want   string
+	}{
+		{l1, "1"},
+		{l2, "2"},
+		{l3, "3"},
+		{l4, "4"},
+	} {
+		if v, ok := parsed["delim_total"].value("delim_total", tc.labels); !ok || v != tc.want {
+			t.Fatalf("delim_total(%v) = (%q, %v), want %s", tc.labels, v, ok, tc.want)
+		}
 	}
 	if parsed["utf8_total"].help != "bad\uFFFDhelp" {
 		t.Fatalf("sanitized help = %q", parsed["utf8_total"].help)
+	}
+	if v, ok := parsed["utf8_total"].value("utf8_total", []prometheus.Label{{Name: "v", Value: "\uFFFD"}}); !ok || v != "3" {
+		t.Fatalf("merged utf8_total = (%q, %v), want 3", v, ok)
+	}
+}
+
+func TestRecordHTTPRequestValidatesBothFamiliesAtomically(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	if err := reg.RegisterCounter("requests", "Requests."); err != nil {
+		t.Fatalf("RegisterCounter: %v", err)
+	}
+	if err := reg.RecordHTTPRequest("requests", "missing", nil, 0.1); !errors.Is(err, prometheus.ErrUnregisteredHistogram) {
+		t.Fatalf("RecordHTTPRequest missing histogram = %v, want ErrUnregisteredHistogram", err)
+	}
+	// Counter must not have been incremented when histogram lookup failed.
+	if strings.Contains(reg.RenderText(), "requests 1") {
+		t.Fatalf("counter incremented despite missing histogram:\n%s", reg.RenderText())
+	}
+
+	// Wrong type for counter must not record into histogram.
+	if err := reg.RegisterGauge("wrong_counter", "Not a counter."); err != nil {
+		t.Fatalf("RegisterGauge: %v", err)
+	}
+	if err := reg.RegisterHistogram("dur", "Duration.", []float64{1.0}); err != nil {
+		t.Fatalf("RegisterHistogram: %v", err)
+	}
+	if err := reg.RecordHTTPRequest("wrong_counter", "dur", nil, 0.25); !errors.Is(err, prometheus.ErrTypeConflict) {
+		t.Fatalf("RecordHTTPRequest wrong counter type = %v, want ErrTypeConflict", err)
+	}
+	if strings.Contains(reg.RenderText(), "dur_count") {
+		t.Fatalf("histogram recorded despite wrong counter type:\n%s", reg.RenderText())
+	}
+
+	// Unregistered counter must not record into histogram.
+	if err := reg.RecordHTTPRequest("missing_counter", "dur", nil, 0.25); err == nil {
+		t.Fatal("RecordHTTPRequest missing counter expected error, got nil")
+	}
+	if strings.Contains(reg.RenderText(), "dur_count") {
+		t.Fatalf("histogram recorded despite missing counter:\n%s", reg.RenderText())
 	}
 }
 

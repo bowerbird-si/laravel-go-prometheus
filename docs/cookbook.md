@@ -15,7 +15,7 @@ metrics, err := laravelprometheus.NewBuilder(registry).
 ```
 
 - `Build()` validates the prefix and bucket boundaries and registers `<prefix>_requests_total` and `<prefix>_request_duration_seconds` atomically under one lock.
-- Path exclusions match `r.URL.Path` exactly regardless of HTTP method or query string (excluding `/metrics` omits `GET /metrics?fresh=1` while keeping `/metrics/child`).
+- Path exclusions match decoded `r.URL.Path` exactly regardless of HTTP method or query string (excluding `/metrics` omits `GET /metrics?fresh=1` and percent-encoded `/%6detrics` while keeping `/metrics/child`).
 - Non-standard HTTP extension methods are collapsed to `method="OTHER"` and unmatched 404/405 paths use `route="unmatched"` so label cardinality stays bounded.
 
 ## Share one registry across handlers and middleware

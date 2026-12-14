@@ -66,8 +66,10 @@ opts := laravel.Options{
 | Request counter | `http_requests_total` |
 | Duration histogram | `http_request_duration_seconds` |
 | Duration buckets (seconds) | `0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0` |
-| Labels | `method`, `route`, `status` |
+| Labels | `method`, `route`, `status` (`*web.Response` status returned through middleware) |
 | Scrape response headers | `Content-Type: text/plain; version=0.0.4; charset=utf-8`, `Cache-Control: no-store` |
+
+Note that `status` reflects the `*web.Response` status returned through the middleware chain (defaulting `0` to `200` and `nil` to `204`). Responses written directly by Laravel's Kernel after middleware returns — such as `web.File` range requests (`206 Partial Content`) or standard `http.Handler` routes — may transmit a different final HTTP status on the wire.
 
 Protect your `/metrics` endpoint at the network or route layer so internal operational metrics are not exposed publicly.
 

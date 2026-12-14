@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // TextContentType is the HTTP Content-Type header value for UTF-8 Prometheus
@@ -278,7 +279,9 @@ func (r *Registry) RegisterHTTPMetrics(prefix string, buckets []float64) (counte
 
 // RecordHTTPRequest atomically increments counterName by 1 and observes
 // durationSecs in histogramName under a single write lock so concurrent
-// scrapes always see both updates together.
+// scrapes always see both updates together. Both families must already be
+// registered with their expected types; otherwise an error is returned and
+// neither family is modified.
 func (r *Registry) RecordHTTPRequest(counterName, histogramName string, labels []Label, durationSecs float64) error {
 	if r == nil {
 		return ErrNilRegistry
@@ -294,17 +297,28 @@ func (r *Registry) RecordHTTPRequest(counterName, histogramName string, labels [
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if fam, ok := r.families[counterName]; ok && fam.kind == MetricTypeCounter {
-		s, exists := fam.counters[norm.key]
-		if !exists {
-			s = &counterSeries{labels: norm.labels}
-			fam.counters[norm.key] = s
-		}
-		s.value = saturatingAdd(s.value, 1)
+	if err := r.checkNameLocked(counterName, MetricTypeCounter); err != nil {
+		return err
 	}
-	if fam, ok := r.families[histogramName]; ok && fam.kind == MetricTypeHistogram {
-		observeHistogramSeries(fam, norm, durationSecs)
+	counterFam, ok := r.families[counterName]
+	if !ok {
+		return fmt.Errorf("prometheus: counter %q is not registered", counterName)
 	}
+	if err := r.checkNameLocked(histogramName, MetricTypeHistogram); err != nil {
+		return err
+	}
+	histFam, ok := r.families[histogramName]
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrUnregisteredHistogram, histogramName)
+	}
+
+	s, exists := counterFam.counters[norm.key]
+	if !exists {
+		s = &counterSeries{labels: norm.labels}
+		counterFam.counters[norm.key] = s
+	}
+	s.value = saturatingAdd(s.value, 1)
+	observeHistogramSeries(histFam, norm, durationSecs)
 	return nil
 }
 
@@ -567,6 +581,9 @@ func normalizeLabels(labels []Label, kind MetricType) (normalizedLabels, error) 
 	filtered := sorted[:0]
 	for _, l := range sorted {
 		if l.Value != "" {
+			if !utf8.ValidString(l.Value) {
+				l.Value = sanitizeUTF8(l.Value)
+			}
 			filtered = append(filtered, l)
 		}
 	}
@@ -704,6 +721,15 @@ func writeEscaped(out *strings.Builder, value string, quotes bool) {
 			out.WriteRune(r)
 		}
 	}
+}
+
+func sanitizeUTF8(s string) string {
+	var out strings.Builder
+	out.Grow(len(s))
+	for _, r := range s {
+		out.WriteRune(r)
+	}
+	return out.String()
 }
 
 func formatFloat(v float64) string {

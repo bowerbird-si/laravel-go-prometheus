@@ -63,7 +63,7 @@ Read [Getting started](docs/getting-started.md) for Laravel middleware registrat
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-22 tests (counted by `kit readme`)
+24 tests (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
