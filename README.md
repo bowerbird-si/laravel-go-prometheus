@@ -50,7 +50,7 @@ The same code is in [`example_test.go`](example_test.go); CI compiles and runs i
 
 ## Installation and configuration
 
-Import `github.com/bowerbird-si/laravel-go-prometheus` for the framework-free registry and `net/http` scrape handler (Go standard library only). Import `github.com/bowerbird-si/laravel-go-prometheus/laravelprometheus` for Laravel for Go v0.3 HTTP duration middleware (`RecordHTTPMetrics`, `Builder`) and `MetricsResponse`.
+Import `github.com/bowerbird-si/laravel-go-prometheus` for the framework-free registry and `net/http` scrape handler (Go standard library only). Import `github.com/bowerbird-si/laravel-go-prometheus/laravelprometheus` for Laravel for Go v0.4 HTTP duration middleware (`RecordHTTPMetrics`, `Builder`) and `MetricsResponse`.
 
 Read [Getting started](docs/getting-started.md) for Laravel middleware registration, custom prefixes, histogram buckets, and `/metrics` endpoint setup.
 
@@ -59,7 +59,7 @@ Read [Getting started](docs/getting-started.md) for Laravel middleware registrat
 <!-- kit:compatibility -->
 | Module | Framework | Lowest supported | Latest tested | Go |
 | --- | --- | --- | --- | --- |
-| `github.com/bowerbird-si/laravel-go-prometheus` | `go.laravel.com` v0.3.0 | v0.3.0 | v0.3.0 | 1.27 |
+| `github.com/bowerbird-si/laravel-go-prometheus` | `go.laravel.com` v0.4.0 | v0.4.0 | v0.4.0 | 1.27 |
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->

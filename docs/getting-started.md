@@ -4,7 +4,7 @@ Install the module, record counters, gauges, and histograms in a `prometheus.Reg
 
 ## Install
 
-Use Go 1.27 or later. The root `prometheus` package uses only the Go standard library; the `laravelprometheus` subpackage targets Laravel for Go v0.3.
+Use Go 1.27 or later. The root `prometheus` package uses only the Go standard library; the `laravelprometheus` subpackage targets Laravel for Go v0.4.
 
 ```shellscript
 go get github.com/bowerbird-si/laravel-go-prometheus
