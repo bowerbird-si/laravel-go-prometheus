@@ -1,4 +1,4 @@
-// Package laravelprometheus provides Laravel for Go v0.3 HTTP duration
+// Package laravelprometheus provides Laravel for Go v0.7.0 HTTP duration
 // middleware and a /metrics scrape response helper backed by a
 // [github.com/bowerbird-si/laravel-go-prometheus.Registry].
 //
